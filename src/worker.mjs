@@ -2,6 +2,10 @@ export {AudiusQuota} from './quota.mjs';
 
 const DEFAULT_MUSIC = 'https://api.audius.co/v1/';
 const DEFAULT_RADIO = 'https://all.api.radio-browser.info/';
+// Audius creator nodes currently redirect public audio to this exact R2 endpoint.
+const AUDIUS_STORAGE = 'validator.eeba4a6ca56a0d87af802270217c2a51.r2.cloudflarestorage.com';
+const REDIRECT_STATUS = new Set([301,302,303,307,308]);
+const TRANSIENT_STATUS = new Set([500,502,503,504]);
 const TRACK_ID = /^[A-Za-z0-9]{3,32}$/;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const SET = new Set(['MP3','AAC','AAC+','OGG','OPUS']);
@@ -49,7 +53,7 @@ function distinct(list){const seen=new Set();return list.filter(x=>x&&!seen.has(
 function mediaHosts(env,musicHost){
   const added=(env.AUDIUS_MEDIA_HOSTS||'').split(',').map(x=>x.trim().toLowerCase()).filter(x=>/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(x));
   const known=['audius.co','audius.org','audiuscdn.com','openaudio.org',...added];
-  return host=>host===musicHost||known.some(d=>host===d||host.endsWith('.'+d));
+  return host=>host===musicHost||host===AUDIUS_STORAGE||known.some(d=>host===d||host.endsWith('.'+d));
 }
 function routeIdentifier(u){const match=u.pathname.match(/^\/api\/audio\/([A-Za-z0-9]{3,32})$/);return match?.[1]||null;}
 
@@ -68,6 +72,80 @@ async function reserveAudius(env){
     }
   }catch{ /* Never spend a configured key without a recorded reservation. */ }
   return fail('Music is temporarily unavailable. Live radio is still available.',503);
+}
+
+// Never log thrown messages, response bodies, URLs, headers, or query terms.
+function catalogLog(event,status){
+  console.warn('Audius catalog',event,...(Number.isInteger(status)?[status]:[]));
+}
+
+async function loadCatalog(upstream,env,request,query){
+  let api;
+  try{
+    const base=root(env.AUDIUS_BASE_URL,DEFAULT_MUSIC);
+    api=new URL(query?'tracks/search':'tracks/trending',base);
+  }catch{
+    catalogLog('invalid-base-url');
+    return fail('Music service configuration is invalid.',503);
+  }
+  if(query)api.searchParams.set('query',query);
+  api.searchParams.set('limit','25');
+  const headers=new Headers({Accept:'application/json'});
+  const key=env.AUDIUS_API_KEY?.trim();
+  if(env.AUDIUS_API_KEY!==undefined && (!key || /[^!-~]/.test(key))){
+    catalogLog('invalid-key-format');
+    return fail('Music service configuration is invalid.',503);
+  }
+  if(key)headers.set('x-api-key',key);
+  const origin=api.origin, path=api.pathname, search=api.search;
+  let retried=false, redirected=false;
+  for(let attempt=0;attempt<3;attempt++){
+    const denied=await reserveAudius(env);
+    if(denied){catalogLog('quota-admission',denied.status);return denied;}
+    const deadline=AbortSignal.timeout(8500);
+    let res;
+    try{
+      res=await upstream(api,{headers,redirect:'manual',
+        signal:AbortSignal.any([deadline,request.signal])});
+    }catch{
+      if(request.signal.aborted)return fail('Music request cancelled.');
+      catalogLog(deadline.aborted?'upstream-timeout':'upstream-fetch-failed');
+      if(!retried){retried=true;continue;}
+      return fail('Audius did not respond. Try music again shortly.');
+    }
+    if(REDIRECT_STATUS.has(res.status)){
+      const location=res.headers.get('Location');
+      await res.body?.cancel();
+      let next;
+      try{if(location)next=https(new URL(location,api).href);}catch{}
+      if(redirected||!next||next.origin!==origin||next.hash||
+          next.pathname.replace(/\/$/,'')!==path.replace(/\/$/,'')||
+          next.search!==search||next.href===api.href){
+        catalogLog('unexpected-redirect',res.status);
+        return fail('Audius returned an unexpected redirect.');
+      }
+      catalogLog('same-origin-redirect',res.status);
+      redirected=true;
+      api=next;
+      continue;
+    }
+    if(!res.ok){
+      await res.body?.cancel();
+      catalogLog('upstream-http',res.status);
+      if(!retried&&TRANSIENT_STATUS.has(res.status)){retried=true;continue;}
+      if(res.status===401||res.status===403)return fail('Audius rejected the music request.');
+      return fail(res.status===429?'Music search is busy. Try again shortly.':'Music search is unavailable right now.',res.status===429?429:502);
+    }
+    let rows;
+    try{rows=(await res.json())?.data;}catch{catalogLog('invalid-json');}
+    if(!Array.isArray(rows)){
+      catalogLog('invalid-catalog');
+      if(!retried){retried=true;continue;}
+      return fail('Music search returned an invalid response.');
+    }
+    return json({items:distinct(rows.map(simplified)).slice(0,25)});
+  }
+  return fail('Music search is unavailable right now.');
 }
 
 export function createApp(upstream=(...args)=>fetch(...args)){
@@ -96,20 +174,7 @@ export function createApp(upstream=(...args)=>fetch(...args)){
         const result=await env.PLAYER_LIMITER.limit({key:ip});
         if(!result.success)return fail('Too many requests. Try again in a moment.',429);
       }
-      if(isCatalog){
-        const base=root(env.AUDIUS_BASE_URL,DEFAULT_MUSIC);
-        const api=new URL(query?'tracks/search':'tracks/trending',base);
-        if(query)api.searchParams.set('query',query);
-        api.searchParams.set('limit','25');
-        const headers=new Headers({Accept:'application/json'});
-        const denied=await reserveAudius(env);if(denied)return denied;
-        if(env.AUDIUS_API_KEY)headers.set('x-api-key',env.AUDIUS_API_KEY);
-        const res=await upstream(api,{headers,redirect:'error',signal:AbortSignal.timeout(7500)});
-        if(!res.ok)return fail(res.status===429?'Music search is busy. Try again shortly.':'Music search is unavailable right now.',res.status===429?429:502);
-        const rows=(await res.json()).data;
-        if(!Array.isArray(rows))return fail('Music search returned an invalid response.');
-        return json({items:distinct(rows.map(simplified)).slice(0,25)});
-      }
+      if(isCatalog)return await loadCatalog(upstream,env,request,query);
       if(isStations||isClick){
         const base=root(env.RADIO_BROWSER_BASE_URL,DEFAULT_RADIO);
         if(isClick){
@@ -142,13 +207,13 @@ export function createApp(upstream=(...args)=>fetch(...args)){
       for(let hop=0;hop<4;hop++){
         const headers=new Headers({Accept:'audio/mpeg, audio/*, application/octet-stream'});
         if(range)headers.set('Range',range);
-        if(hop===0&&env.AUDIUS_API_KEY)headers.set('x-api-key',env.AUDIUS_API_KEY);
+        if(hop===0&&env.AUDIUS_API_KEY)headers.set('x-api-key',env.AUDIUS_API_KEY.trim());
         // Only forward the range after a redirect. Never forward credentials to media hosts.
         const gate=new AbortController();
         const timer=setTimeout(()=>gate.abort(),15000);
         try{res=await upstream(endpoint,{headers,redirect:'manual',signal:AbortSignal.any([request.signal,gate.signal])});}
         finally{clearTimeout(timer);}
-        if(![301,302,303,307,308].includes(res.status))break;
+        if(!REDIRECT_STATUS.has(res.status))break;
         const to=res.headers.get('Location');
         await res.body?.cancel();
         const next=to?https(new URL(to,endpoint).href):null;
