@@ -3,6 +3,14 @@ const $=id=>document.getElementById(id);
 const audio=$('audio'), seek=$('seek'), play=$('play'), buttons=[...document.querySelectorAll('[data-mode]')];
 let mode='music', selection=null, queue=[], rows=[], finding, requestNumber=0, playNumber=0, activeReported=false;
 const searchByMode={music:'',radio:''};
+const tabMusicResults=new Map();
+let activeBrowseKey='',musicRetryAt=0,musicRetryMessage='';
+function showResults(data,q){
+ rows=data.items;
+ $('result-count').textContent=rows.length?String(rows.length):'';
+ $('library-status').textContent=rows.length?'':q?'No results. Try a different search.':'Nothing listed yet. Try a search.';
+ resultButtons();
+}
 const states={
  music:{label:'Music',initial:'TRENDING TRACKS',search:'Search music',placeholder:'Search tracks or artists…',api:'/api/catalog'},
  radio:{label:'Live radio',initial:'POPULAR STATIONS',search:'Search radio stations',placeholder:'Search station names…',api:'/api/stations'}
@@ -86,24 +94,41 @@ function next(delta){
  pick(queue[(index+delta+queue.length)%queue.length],'music',queue);
 }
 async function browse(){
- const curr=mode, state=states[curr], q=searchByMode[curr], id=++requestNumber;
+ const curr=mode,state=states[curr],q=searchByMode[curr],key=curr+':'+q;
+ if(activeBrowseKey===key)return;
+ const id=++requestNumber;
  finding?.abort();
- finding=new AbortController();
- const controller=finding;
- const timer=setTimeout(()=>controller.abort(),10500);
+ activeBrowseKey=key;
  $('retry').hidden=true;$('result-count').textContent='';
  $('list-heading').textContent=q?'SEARCH RESULTS':state.initial;
- $('library-status').textContent='Loading '+(curr==='radio'?'stations…':'tracks…');
  $('results').setAttribute('aria-busy','true');
  rows=[];resultButtons();
+ let timer;
  try{
+   if(curr==='music'){
+     const cached=tabMusicResults.get(q);
+     if(cached?.expires>Date.now()){showResults(cached.data,q);return;}
+     tabMusicResults.delete(q);
+     if(musicRetryAt>Date.now()){
+       $('library-status').textContent=musicRetryMessage;
+       $('retry').hidden=false;return;
+     }
+   }
+   const controller=finding=new AbortController();
+   timer=setTimeout(()=>controller.abort(),curr==='music'?28500:10500);
+   $('library-status').textContent='Loading '+(curr==='radio'?'stations…':'tracks…');
    const u=new URL(state.api,location.origin);
    if(q)u.searchParams.set('q',q);
    const res=await fetch(u,{signal:controller.signal,headers:{Accept:'application/json'}});
    if(!res.ok){
-     if(curr==='music'&&[429,503].includes(res.status)){
+     if(curr==='music'&&[400,429,503].includes(res.status)){
        const problem=await res.json();
        if(id===requestNumber&&typeof problem.error==='string'){
+         if(res.status===429){
+           const delay=Number.parseInt(res.headers.get('Retry-After'),10);
+           musicRetryAt=Date.now()+1000*(Number.isFinite(delay)?Math.min(60,Math.max(1,delay)):1);
+           musicRetryMessage=problem.error;
+         }
          $('library-status').textContent=problem.error;$('retry').hidden=false;return;
        }
      }
@@ -112,17 +137,21 @@ async function browse(){
    const data=await res.json();
    if(id!==requestNumber)return;
    if(!Array.isArray(data.items))throw Error('invalid response');
-   rows=data.items;
-   $('result-count').textContent=rows.length?String(rows.length):'';
-   $('library-status').textContent=rows.length?'':q?'No results. Try a different search.':'Nothing listed yet. Try a search.';
-   resultButtons();
+   if(curr==='music'){
+     if(tabMusicResults.size>=12)tabMusicResults.delete(tabMusicResults.keys().next().value);
+     tabMusicResults.set(q,{data,expires:Date.now()+60000});
+   }
+   showResults(data,q);
  }catch{
    if(id!==requestNumber)return;
    $('library-status').textContent='Couldn’t load the '+(curr==='radio'?'radio directory.':'music library.');
    $('retry').hidden=false;
  }finally{
    clearTimeout(timer);
-   if(id===requestNumber)$('results').removeAttribute('aria-busy');
+   if(id===requestNumber){
+     activeBrowseKey='';
+     $('results').removeAttribute('aria-busy');
+   }
  }
 }
 for(const b of buttons)b.onclick=()=>{
@@ -133,7 +162,16 @@ for(const b of buttons)b.onclick=()=>{
  $('query').value=searchByMode[mode];$('query').placeholder=states[mode].placeholder;
  $('query-label').textContent=states[mode].search;browse();
 };
-$('search-form').onsubmit=e=>{e.preventDefault();searchByMode[mode]=$('query').value.trim();browse();};
+$('search-form').onsubmit=e=>{
+ e.preventDefault();
+ const raw=$('query').value;
+ const q=mode==='music'?raw.normalize('NFC').replace(/\s+/gu,' ').trim():raw.trim();
+ if(mode==='music'&&q&&[...q].length<2){
+   $('library-status').textContent='Enter at least 2 characters to search.';
+   return;
+ }
+ searchByMode[mode]=q;browse();
+};
 $('retry').onclick=browse;
 play.onclick=()=>{if(!selection)return;if(audio.paused||audio.ended)start();else{++playNumber;audio.pause();playStatus('Paused.');sync();}};
 $('previous').onclick=()=>next(-1);$('next').onclick=()=>next(1);

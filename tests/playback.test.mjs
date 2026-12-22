@@ -14,7 +14,7 @@ function element(){
  };
  return e;
 }
-async function setup(tracks){
+async function setup(tracks, customFetch){
  const byId=new Map(),el=id=>{if(!byId.has(id))byId.set(id,element());return byId.get(id)};
  el('play').append(element());
  const audio=el('audio'),sources=[];
@@ -29,9 +29,9 @@ async function setup(tracks){
  const tabs=['music','radio'].map(mode=>Object.assign(element(),{dataset:{mode}}));
  const doc={getElementById:el,querySelectorAll:()=>tabs,activeElement:null,createElement:element};
  runInNewContext(script,{document:doc,location:{origin:'https://fixture.example.com'},URL,AbortController,setTimeout,clearTimeout,
-  fetch:async()=>({ok:true,json:async()=>({items:tracks.map(id=>({id,name:id,detail:'Artist'}))})})});
+  fetch:customFetch|| (async()=>({ok:true,json:async()=>({items:tracks.map(id=>({id,name:id,detail:'Artist'}))})}))});
  await new Promise(resolve=>setImmediate(resolve));
- return {el,audio,sources,chooseFirst(){el('results').children[0].children[1].fire('click')}};
+ return {el,audio,sources,tabs,chooseFirst(){el('results').children[0].children[1].fire('click')}};
 }
 test('natural playback ends at the last track without spending another stream request',async()=>{
  const {el,audio,sources,chooseFirst}=await setup(['first','second']);
@@ -46,4 +46,21 @@ test('a single-track result does not automatically repeat',async()=>{
  chooseFirst();audio.end();
  assert.deepEqual(sources,['/api/audio/one']);
  assert.equal(el('play-status').textContent,'Playback ended.');
+});
+
+test('search submits once for duplicate input and reuses results only in the current tab',async()=>{
+ const urls=[];
+ let deliver;
+ const {el}=await setup([],async(u)=>{
+  urls.push(String(u));
+  if(!u.searchParams.has('q'))return {ok:true,json:async()=>({items:[]})};
+  return new Promise(resolve=>{deliver=resolve;});
+ });
+ const submit=()=>el('search-form').onsubmit({preventDefault(){}});
+ el('query').value='x';submit();assert.equal(urls.length,1);
+ el('query').value='soul   jazz';submit();submit();assert.equal(urls.length,2);
+ deliver({ok:true,json:async()=>({items:[{id:'track',name:'Soul title'}]})});
+ await new Promise(resolve=>setImmediate(resolve));
+ el('query').value='soul jazz';submit();assert.equal(urls.length,2);
+ assert.equal(el('result-count').textContent,'1');
 });

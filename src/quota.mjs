@@ -3,6 +3,8 @@ export const DAY=86400000;
 export const MONTH_WINDOW=31*DAY;
 export const SECOND_LIMIT=10;
 export const MONTH_LIMIT=500000;
+export const CATALOG_SECOND_LIMIT=5;
+export const CATALOG_MONTH_LIMIT=100000;
 
 export function reserveQuota(previous, incomingTime, {second=SECOND_LIMIT,month=MONTH_LIMIT}={}){
   const state=previous||{clock:0,stamps:[],days:[]};
@@ -29,12 +31,25 @@ export class AudiusQuota {
     this.storage.sql.exec('CREATE TABLE IF NOT EXISTS quota (id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL)');
   }
   fetch(request){
-    if(request.method!=='POST'||new URL(request.url).pathname!=='/reserve')return new Response(null,{status:404});
+    const path=new URL(request.url).pathname;
+    if(request.method!=='POST'||!['/reserve','/reserve/catalog'].includes(path))return new Response(null,{status:404});
     try {
       const decision=this.storage.transactionSync(()=>{
         const row=this.storage.sql.exec('SELECT state FROM quota WHERE id = 1').toArray()[0];
-        const result=reserveQuota(row?JSON.parse(row.state):null,Date.now());
-        if(result.allowed)this.storage.sql.exec('INSERT INTO quota (id, state) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET state = excluded.state',JSON.stringify(result.state));
+        const previous=row?JSON.parse(row.state):null;
+        const now=Date.now();
+        const result=reserveQuota(previous,now);
+        if(!result.allowed)return result;
+        if(path==='/reserve/catalog'){
+          const catalog=reserveQuota(previous?.catalog,Math.max(now,result.state.clock),{
+            second:CATALOG_SECOND_LIMIT,month:CATALOG_MONTH_LIMIT
+          });
+          if(!catalog.allowed)return {...catalog,reason:'catalog-'+catalog.reason};
+          result.state.catalog=catalog.state;
+        }else if(previous?.catalog){
+          result.state.catalog=previous.catalog;
+        }
+        this.storage.sql.exec('INSERT INTO quota (id, state) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET state = excluded.state',JSON.stringify(result.state));
         return result;
       });
       if(decision.allowed)return new Response(null,{status:204});

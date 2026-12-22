@@ -12,6 +12,11 @@ name = "PLAYER_LIMITER"
 namespace_id = "104850"
 simple = { limit = 90, period = 60 }
 
+[[ratelimits]]
+name = "SEARCH_LIMITER"
+namespace_id = "104851"
+simple = { limit = 12, period = 60 }
+
 [[durable_objects.bindings]]
 name = "AUDIUS_QUOTA"
 class_name = "AudiusQuota"

@@ -73,3 +73,36 @@ test('a missing or unavailable quota object cannot leak or spend the key',async(
  assert.equal(broken.status,503);assert.equal(requests,0);
  assert.equal((await app.fetch(request,{})).status,200);assert.equal(requests,1);
 });
+
+test('catalog exhaustion cannot drain the audio allowance, and migration keeps historical totals',async()=>{
+ const d=Math.floor(Date.now()/DAY)*DAY;
+ let row=JSON.stringify({clock:Date.now()-3000,stamps:[],days:[[d-DAY,499998]],catalog:{clock:Date.now()-3000,stamps:[],days:[[d-DAY,99999]]}});
+ const storage={sql:{exec(command,field){
+  if(command.startsWith('SELECT'))return {toArray:()=>[{state:row}]};
+  if(command.startsWith('INSERT'))row=field;
+ }},transactionSync:run=>run()};
+ const quota=new AudiusQuota({storage});
+ const reserve=(catalog=false)=>quota.fetch(new Request('https://quota.internal/reserve'+(catalog?'/catalog':''),{method:'POST'}));
+ assert.equal(reserve(true).status,204);
+ const blocked=reserve(true);
+ assert.equal(blocked.status,429);
+ assert.equal((await blocked.json()).reason,'catalog-month');
+ assert.equal(reserve().status,204);
+ assert.equal((await reserve().json()).reason,'month');
+ const state=JSON.parse(row);
+ assert.equal(state.days.reduce((s,x)=>s+x[1],0),500000);
+ assert.equal(state.catalog.days.reduce((s,x)=>s+x[1],0),100000);
+});
+
+test('adding a catalog budget does not reset already stored shared usage',async()=>{
+ const d=Math.floor(Date.now()/DAY)*DAY;
+ let row=JSON.stringify({clock:Date.now()-3000,stamps:[],days:[[d-DAY,499999]]});
+ const store={sql:{exec(command,field){
+  if(command.startsWith('SELECT'))return {toArray:()=>[{state:row}]};
+  if(command.startsWith('INSERT'))row=field;
+ }},transactionSync:run=>run()};
+ const quota=new AudiusQuota({storage:store});
+ assert.equal(quota.fetch(new Request('https://quota.internal/reserve/catalog',{method:'POST'})).status,204);
+ assert.equal(quota.fetch(new Request('https://quota.internal/reserve',{method:'POST'})).status,429);
+ assert.equal(JSON.parse(row).catalog.days[0][1],1);
+});
