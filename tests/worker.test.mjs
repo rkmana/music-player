@@ -129,3 +129,38 @@ test('Audius creator-node audio follows the exact R2 host without sending creden
  assert.equal((await rejected.fetch(req('/api/audio/'+id),env)).status,502);
  assert.equal(calls,1);
 });
+
+test('music search rejects short or oversized queries before spending quota',async()=>{
+ let requests=0;
+ const app=createApp(async(u)=>{
+  requests++;
+  assert.equal(u.searchParams.get('query'),'soul jazz');
+  return Response.json({data:[song]});
+ });
+ for(const q of ['x',' '.repeat(2),'a'.repeat(81),'b'.repeat(161)]){
+  assert.equal((await app.fetch(req('/api/catalog?q='+encodeURIComponent(q)),env)).status,400);
+ }
+ assert.equal(requests,0);
+ const good=await app.fetch(req('/api/catalog?q=soul%20%20jazz'),env);
+ assert.equal(good.status,200);
+ assert.equal(good.headers.get('Cache-Control'),'private, no-store');
+ assert.equal(requests,1);
+});
+
+test('the separate per-IP music limiter blocks only catalog and never spends upstream quota on denial',async()=>{
+ const admissions=[],upstream=[];
+ const app=createApp(async (u)=>{upstream.push(u.pathname);return u.pathname.endsWith('/stream')?new Response('bytes',{headers:{'Content-Type':'audio/mpeg'}}):Response.json([]);});
+ const e={...env,SEARCH_LIMITER:{limit:async({key})=>{assert.equal(key,'192.0.2.10');return {success:false};}},AUDIUS_QUOTA:{idFromName:()=>1,get:()=>({fetch:async(u)=>{admissions.push(new URL(u).pathname);return new Response(null,{status:204});}})}};
+ const blocked=await app.fetch(req('/api/catalog?q=jazz',{headers:{'CF-Connecting-IP':'192.0.2.10'}}),e);
+ assert.equal(blocked.status,429);assert.equal(blocked.headers.get('Retry-After'),'60');
+ assert.equal((await app.fetch(req('/api/stations'),e)).status,200);
+ assert.equal((await app.fetch(req('/api/audio/'+id),e)).status,200);
+ assert.deepEqual(admissions,['/reserve']);assert.equal(upstream.length,2);
+});
+
+test('public footer has no provider credits and links to the README policies',async()=>{
+ const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
+ const footer=html.match(/<footer>.*?<\/footer>/s)[0];
+ assert.doesNotMatch(footer,/audius|radio browser/i);
+ assert.match(footer,/music-player#listening-policies/);
+});

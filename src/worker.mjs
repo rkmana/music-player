@@ -57,16 +57,20 @@ function mediaHosts(env,musicHost){
 }
 function routeIdentifier(u){const match=u.pathname.match(/^\/api\/audio\/([A-Za-z0-9]{3,32})$/);return match?.[1]||null;}
 
-async function reserveAudius(env){
+async function reserveAudius(env,kind){
   if(!env.AUDIUS_API_KEY)return null;
   try {
     const ns=env.AUDIUS_QUOTA;
     if(!ns)throw Error('Quota unavailable');
-    const result=await ns.get(ns.idFromName('tuning-room-audius-quota')).fetch('https://quota.internal/reserve',{method:'POST'});
+    const result=await ns.get(ns.idFromName('tuning-room-audius-quota')).fetch('https://quota.internal/reserve'+(kind==='catalog'?'/catalog':''),{method:'POST'});
     if(result.status===204)return null;
     if(result.status===429){
       const {reason}=await result.json();
-      const message=reason==='month'?'Music has reached its request allowance. Live radio is still available.':'Music is busy. Try again in a moment.';
+      const message={
+        month:'Music has reached its request allowance. Live radio is still available.',
+        'catalog-month':'Browsing and search have reached their allowance. Live radio is still available.',
+        'catalog-second':'Search is busy. Try again in a moment.'
+      }[reason]||'Music is busy. Try again in a moment.';
       const retry=Number.parseInt(result.headers.get('Retry-After'),10)||1;
       return json({error:message},429,{'Retry-After':String(Math.max(retry,1))});
     }
@@ -100,7 +104,7 @@ async function loadCatalog(upstream,env,request,query){
   const origin=api.origin, path=api.pathname, search=api.search;
   let retried=false, redirected=false;
   for(let attempt=0;attempt<3;attempt++){
-    const denied=await reserveAudius(env);
+    const denied=await reserveAudius(env,'catalog');
     if(denied){catalogLog('quota-admission',denied.status);return denied;}
     const deadline=AbortSignal.timeout(8500);
     let res;
@@ -143,7 +147,7 @@ async function loadCatalog(upstream,env,request,query){
       if(!retried){retried=true;continue;}
       return fail('Music search returned an invalid response.');
     }
-    return json({items:distinct(rows.map(simplified)).slice(0,25)});
+    return json({items:distinct(rows.map(simplified)).slice(0,25)},200,{'Cache-Control':'private, no-store'});
   }
   return fail('Music search is unavailable right now.');
 }
@@ -166,15 +170,25 @@ export function createApp(upstream=(...args)=>fetch(...args)){
     const isClick=/^\/api\/stations\/[0-9a-f-]{36}\/played$/i.test(url.pathname);
     const id=routeIdentifier(url);
     if(!id&&!isCatalog&&!isStations&&!isClick)return fail('Not found.',404);
-    const query=clean(url.searchParams.get('q'),80);
+    const rawQuery=url.searchParams.get('q')||'';
+    const query=isCatalog?clean(rawQuery,160).normalize('NFC').replace(/\s+/gu,' ').trim():clean(rawQuery,80);
+    if(isCatalog&&(rawQuery.length>160||query.length>80||(rawQuery&&[...query].length<2))){
+      return fail('Use 2 to 80 characters to search.',400);
+    }
     try{
-      // Optional native limiter; a public endpoint cannot be made private by hiding its URL.
+      const ip=request.headers.get('CF-Connecting-IP')||'local';
+      // Native per-IP throttles supplement the shared Audius quota, not the other way around.
       if(env.PLAYER_LIMITER){
-        const ip=request.headers.get('CF-Connecting-IP')||'local';
         const result=await env.PLAYER_LIMITER.limit({key:ip});
         if(!result.success)return fail('Too many requests. Try again in a moment.',429);
       }
-      if(isCatalog)return await loadCatalog(upstream,env,request,query);
+      if(isCatalog){
+        if(env.SEARCH_LIMITER){
+          const result=await env.SEARCH_LIMITER.limit({key:ip});
+          if(!result.success)return json({error:'Too many music searches. Wait up to a minute and try again.'},429,{'Retry-After':'60'});
+        }
+        return await loadCatalog(upstream,env,request,query);
+      }
       if(isStations||isClick){
         const base=root(env.RADIO_BROWSER_BASE_URL,DEFAULT_RADIO);
         if(isClick){
