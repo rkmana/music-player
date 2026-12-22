@@ -147,7 +147,8 @@ audio.addEventListener('playing',()=>{
 });
 audio.addEventListener('error',()=>{if(selection&&audio.error)playFailure(playNumber);});
 audio.addEventListener('ended',()=>{
- if(selection?.kind==='music'&&queue.length>1)next(1);
+ const index=queue.findIndex(t=>t.id===selection?.id);
+ if(selection?.kind==='music'&&index>=0&&index+1<queue.length)next(1);
  else {playStatus('Playback ended.');sync();}
 });
 for(const type of ['timeupdate','pause','play','loadedmetadata','canplay','durationchange','progress','seeked'])audio.addEventListener(type,sync);
