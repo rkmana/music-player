@@ -1,0 +1,21 @@
+name = "tuning-room"
+main = "src/worker.mjs"
+compatibility_date = "2026-01-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[[ratelimits]]
+name = "PLAYER_LIMITER"
+namespace_id = "104850"
+simple = { limit = 90, period = 60 }
+
+[[durable_objects.bindings]]
+name = "AUDIUS_QUOTA"
+class_name = "AudiusQuota"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AudiusQuota"]

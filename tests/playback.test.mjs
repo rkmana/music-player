@@ -1,0 +1,49 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+const script=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+function element(){
+ const listeners=new Map(),attrs=new Map();
+ const e={children:[],dataset:{},textContent:'',value:'',disabled:false,hidden:false,
+  setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),
+  append(...children){this.children.push(...children)},replaceChildren(){this.children=[]},
+  addEventListener(k,fn){listeners.set(k,fn)},fire(k){listeners.get(k)?.()},
+  matches(){return false},querySelector(){return this.children[0]},querySelectorAll(){return this.children.map(x=>x.children[1]).filter(Boolean)}
+ };
+ return e;
+}
+async function setup(tracks){
+ const byId=new Map(),el=id=>{if(!byId.has(id))byId.set(id,element());return byId.get(id)};
+ el('play').append(element());
+ const audio=el('audio'),sources=[];
+ let src='';
+ Object.defineProperty(audio,'src',{get(){return src},set(v){src=v;sources.push(v)}});
+ Object.assign(audio,{paused:true,ended:false,duration:120,currentTime:0,seekable:{length:1},
+  load(){this.ended=false;this.currentTime=0},
+  pause(){this.paused=true;this.fire('pause')},
+  async play(){this.paused=false;this.ended=false;this.fire('playing')},
+  end(){this.paused=true;this.ended=true;this.fire('ended')}
+ });
+ const tabs=['music','radio'].map(mode=>Object.assign(element(),{dataset:{mode}}));
+ const doc={getElementById:el,querySelectorAll:()=>tabs,activeElement:null,createElement:element};
+ runInNewContext(script,{document:doc,location:{origin:'https://fixture.example.com'},URL,AbortController,setTimeout,clearTimeout,
+  fetch:async()=>({ok:true,json:async()=>({items:tracks.map(id=>({id,name:id,detail:'Artist'}))})})});
+ await new Promise(resolve=>setImmediate(resolve));
+ return {el,audio,sources,chooseFirst(){el('results').children[0].children[1].fire('click')}};
+}
+test('natural playback ends at the last track without spending another stream request',async()=>{
+ const {el,audio,sources,chooseFirst}=await setup(['first','second']);
+ chooseFirst();audio.end();audio.end();
+ assert.deepEqual(sources,['/api/audio/first','/api/audio/second']);
+ assert.equal(el('play-status').textContent,'Playback ended.');
+ el('next').onclick();
+ assert.deepEqual(sources,['/api/audio/first','/api/audio/second','/api/audio/first']);
+});
+test('a single-track result does not automatically repeat',async()=>{
+ const {el,audio,sources,chooseFirst}=await setup(['one']);
+ chooseFirst();audio.end();
+ assert.deepEqual(sources,['/api/audio/one']);
+ assert.equal(el('play-status').textContent,'Playback ended.');
+});
