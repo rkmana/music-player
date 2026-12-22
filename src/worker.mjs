@@ -1,3 +1,5 @@
+export {AudiusQuota} from './quota.mjs';
+
 const DEFAULT_MUSIC = 'https://api.audius.co/v1/';
 const DEFAULT_RADIO = 'https://all.api.radio-browser.info/';
 const TRACK_ID = /^[A-Za-z0-9]{3,32}$/;
@@ -51,6 +53,23 @@ function mediaHosts(env,musicHost){
 }
 function routeIdentifier(u){const match=u.pathname.match(/^\/api\/audio\/([A-Za-z0-9]{3,32})$/);return match?.[1]||null;}
 
+async function reserveAudius(env){
+  if(!env.AUDIUS_API_KEY)return null;
+  try {
+    const ns=env.AUDIUS_QUOTA;
+    if(!ns)throw Error('Quota unavailable');
+    const result=await ns.get(ns.idFromName('tuning-room-audius-quota')).fetch('https://quota.internal/reserve',{method:'POST'});
+    if(result.status===204)return null;
+    if(result.status===429){
+      const {reason}=await result.json();
+      const message=reason==='month'?'Music has reached its request allowance. Live radio is still available.':'Music is busy. Try again in a moment.';
+      const retry=Number.parseInt(result.headers.get('Retry-After'),10)||1;
+      return json({error:message},429,{'Retry-After':String(Math.max(retry,1))});
+    }
+  }catch{ /* Never spend a configured key without a recorded reservation. */ }
+  return fail('Music is temporarily unavailable. Live radio is still available.',503);
+}
+
 export function createApp(upstream=(...args)=>fetch(...args)){
   return {async fetch(request,env,ctx={}){
     const url=new URL(request.url);
@@ -83,6 +102,7 @@ export function createApp(upstream=(...args)=>fetch(...args)){
         if(query)api.searchParams.set('query',query);
         api.searchParams.set('limit','25');
         const headers=new Headers({Accept:'application/json'});
+        const denied=await reserveAudius(env);if(denied)return denied;
         if(env.AUDIUS_API_KEY)headers.set('x-api-key',env.AUDIUS_API_KEY);
         const res=await upstream(api,{headers,redirect:'error',signal:AbortSignal.timeout(7500)});
         if(!res.ok)return fail(res.status===429?'Music search is busy. Try again shortly.':'Music search is unavailable right now.',res.status===429?429:502);
@@ -114,6 +134,7 @@ export function createApp(upstream=(...args)=>fetch(...args)){
       }
       const range=request.headers.get('range');
       if(range&&!VALID_RANGE.test(range))return fail('Unsupported byte range.',416);
+      const denied=await reserveAudius(env);if(denied)return denied;
       const base=root(env.AUDIUS_BASE_URL,DEFAULT_MUSIC);
       let endpoint=new URL('tracks/'+id+'/stream',base);
       const allow=mediaHosts(env,base.hostname);

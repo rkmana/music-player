@@ -11,12 +11,18 @@ The frontend calls this app’s own /api/catalog, /api/audio/:id, and /api/stati
 
 Provider URLs are public information, not a security control. They are present in server source. Store the Audius key as a Worker secret, never in Git or browser assets. The Worker only accepts specific operations and has a per-IP limit to help protect quota; this is not authentication.
 
+## Audius quota protection
+
+Use a dedicated free-tier key for one deployed Worker. Every request this Worker sends with that key is reserved in one persistent Durable Object shared by all visitors. It admits at most 10 reservations in a rolling second and 500,000 across a conservative rolling 31-day window. Daily buckets are held until they are fully outside that window, so usage cannot jump at a calendar-month boundary. Failed upstream attempts count too. If a reservation cannot be recorded, the Worker does not send the key upstream. Radio has its own provider and is unaffected by the Audius budget.
+
+The limiter measures only requests made by this Worker. Requests from another app or deployment using the same key are not visible to it. Keep the key dedicated, and don't reset or migrate the quota object midway through a billing cycle. The first deployment provisions the SQLite-backed quota object declared in the Wrangler config.
+
 ## Run and test locally
 
 Requires Node.js 22+ and npm.
 
 ~~~sh
-node --test tests/worker.test.mjs
+npm test
 npx wrangler dev
 ~~~
 

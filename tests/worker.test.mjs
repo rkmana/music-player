@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createApp} from '../src/worker.mjs';
 const req=(path,options)=>new Request('https://player.example.com'+path,options);
-const env={AUDIUS_API_KEY:'private-test-key',ASSETS:{fetch:async()=>new Response('frontend')}};
+const env={AUDIUS_API_KEY:'private-test-key',AUDIUS_QUOTA:{idFromName:()=>1,get:()=>({fetch:async()=>new Response(null,{status:204})})},ASSETS:{fetch:async()=>new Response('frontend')}};
 const id='D7KyD',uuid='393224fb-a0a8-4685-ab4e-a5ced5c80d93';
 const song={id,title:'Example',duration:180,user:{name:'Artist'},genre:'Jazz',is_streamable:true};
 const radio={stationuuid:uuid,name:'Example FM',country:'India',codec:'MP3',url_resolved:'https://radio.example.net/music',lastcheckok:1,hls:0};

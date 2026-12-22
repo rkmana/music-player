@@ -100,7 +100,15 @@ async function browse(){
    const u=new URL(state.api,location.origin);
    if(q)u.searchParams.set('q',q);
    const res=await fetch(u,{signal:controller.signal,headers:{Accept:'application/json'}});
-   if(!res.ok)throw Error('request failed');
+   if(!res.ok){
+     if(curr==='music'&&[429,503].includes(res.status)){
+       const problem=await res.json();
+       if(id===requestNumber&&typeof problem.error==='string'){
+         $('library-status').textContent=problem.error;$('retry').hidden=false;return;
+       }
+     }
+     throw Error('request failed');
+   }
    const data=await res.json();
    if(id!==requestNumber)return;
    if(!Array.isArray(data.items))throw Error('invalid response');
