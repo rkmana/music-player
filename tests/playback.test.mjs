@@ -7,7 +7,7 @@ const script=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 function element(){
  const listeners=new Map(),attrs=new Map();
  const e={children:[],dataset:{},textContent:'',value:'',disabled:false,hidden:false,
-  setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),
+  setAttribute:(k,v)=>attrs.set(k,v),getAttribute:k=>attrs.get(k),removeAttribute:k=>attrs.delete(k),
   append(...children){this.children.push(...children)},replaceChildren(){this.children=[]},
   addEventListener(k,fn){listeners.set(k,fn)},fire(k){listeners.get(k)?.()},
   matches(){return false},querySelector(){return this.children[0]},querySelectorAll(){return this.children.map(x=>x.children[1]).filter(Boolean)}
@@ -63,4 +63,34 @@ test('search submits once for duplicate input and reuses results only in the cur
  await new Promise(resolve=>setImmediate(resolve));
  el('query').value='soul jazz';submit();assert.equal(urls.length,2);
  assert.equal(el('result-count').textContent,'1');
+});
+
+test('transport controls use decorative SVGs and preserve their accessible button names',()=>{
+ const html=readFileSync(new URL('../public/index.html',import.meta.url),'utf8');
+ const css=readFileSync(new URL('../public/style.css',import.meta.url),'utf8');
+ for(const [id,label] of [['previous','Previous track'],['play','Play'],['next','Next track']]){
+  const markup=html.match(new RegExp('<button id="'+id+'"[^>]*>.*?<\\/button>','s'))[0];
+  assert.ok(markup.includes('aria-label="'+label+'"'));
+  assert.match(markup,/<svg[^>]+aria-hidden="true"[^>]+focusable="false"/);
+  assert.doesNotMatch(markup,/[⏮⏭▶Ⅱ]/u);
+ }
+ assert.match(css,/#play\[aria-label="Pause"\] \.play-icon\{display:none\}/);
+ assert.match(css,/#play\[aria-label="Pause"\] \.pause-icon\{display:block\}/);
+});
+
+test('previous and next change tracks and play/pause updates the accessible state',async()=>{
+ const {el,sources,chooseFirst}=await setup(['first','second','third']);
+ assert.equal(el('previous').disabled,true);
+ assert.equal(el('next').disabled,true);
+ chooseFirst();
+ assert.equal(el('previous').disabled,false);
+ assert.equal(el('next').disabled,false);
+ assert.equal(el('play').getAttribute('aria-label'),'Pause');
+ el('next').onclick();
+ el('previous').onclick();
+ assert.deepEqual(sources,['/api/audio/first','/api/audio/second','/api/audio/first']);
+ el('play').onclick();
+ assert.equal(el('play').getAttribute('aria-label'),'Play');
+ el('play').onclick();
+ assert.equal(el('play').getAttribute('aria-label'),'Pause');
 });

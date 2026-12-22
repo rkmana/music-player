@@ -10,7 +10,18 @@
   <h2 id="track-name">Nothing playing yet</h2><p id="track-detail">Choose something from the library.</p>
   <audio id="audio" preload="none" hidden></audio>
   <div class="timeline"><label class="sr" for="seek">Playback position</label><input id="seek" type="range" min="0" max="1000" value="0" disabled><div class="times"><span id="elapsed">0:00</span><span id="duration">–:––</span></div></div>
-  <div class="transport"><button id="previous" type="button" aria-label="Previous track" disabled>⏮</button><button id="play" type="button" aria-label="Play" disabled><span aria-hidden="true">▶</span></button><button id="next" type="button" aria-label="Next track" disabled>⏭</button></div>
+  <div class="transport">
+    <button id="previous" type="button" aria-label="Previous track" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 5h2v14H5zm14 0L8 12l11 7z"/></svg>
+    </button>
+    <button id="play" type="button" aria-label="Play" disabled>
+      <svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 5v14l11-7z"/></svg>
+      <svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+    </button>
+    <button id="next" type="button" aria-label="Next track" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 5h2v14h-2zM5 5v14l11-7z"/></svg>
+    </button>
+  </div>
   <div class="volume"><label for="volume">Volume</label><input type="range" min="0" max="1" step=".01" value=".65" id="volume"></div>
   <p id="play-status" role="status">Ready when you are.</p>
 </section>

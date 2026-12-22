@@ -23,7 +23,6 @@ function format(n){
 function sync(){
  const playing=selection&&!audio.paused&&!audio.ended;
  play.setAttribute('aria-label',playing?'Pause':'Play');
- play.querySelector('span').textContent=playing?'Ⅱ':'▶';
  play.disabled=!selection;
  $('previous').disabled=$('next').disabled=selection?.kind!=='music'||queue.length<2;
  const finite=Number.isFinite(audio.duration)&&audio.duration>0;
