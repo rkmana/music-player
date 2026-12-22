@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#10161a"><meta name="description" content="Discover independent music and live internet radio in Tuning Room."><title>Tuning Room · Music & Radio</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script></head>
+<body><header class="mast"><a class="brand" href="./"><span class="mark" aria-hidden="true">≋</span><span>Tuning Room<small>MUSIC &amp; RADIO</small></span></a><span class="edition">ONLINE LISTENING ROOM</span></header>
+<main>
+<section class="intro" aria-labelledby="heading"><p class="kicker"><span></span> THE LISTENING ROOM</p><h1 id="heading">Find your <em>frequency.</em></h1><p>Discover independent tracks or tune in to live radio from around the world.</p></section>
+<div class="room">
+<section class="deck" aria-labelledby="deck-heading">
+  <div class="deck-top"><span class="kicker" id="deck-heading">NOW PLAYING</span><span id="mode-badge">MUSIC</span></div>
+  <div class="cover" aria-hidden="true"><div class="disc"><i></i></div><svg viewBox="0 0 300 90" class="wave"><path d="M0 45h35l12-12 18 29 17-49 16 68 18-62 12 39 14-13h28l10-14 15 32 15-52 10 68 15-57 16 29 17-6h32"/></svg></div>
+  <h2 id="track-name">Nothing playing yet</h2><p id="track-detail">Choose something from the library.</p>
+  <audio id="audio" preload="none" hidden></audio>
+  <div class="timeline"><label class="sr" for="seek">Playback position</label><input id="seek" type="range" min="0" max="1000" value="0" disabled><div class="times"><span id="elapsed">0:00</span><span id="duration">–:––</span></div></div>
+  <div class="transport"><button id="previous" type="button" aria-label="Previous track" disabled>⏮</button><button id="play" type="button" aria-label="Play" disabled><span aria-hidden="true">▶</span></button><button id="next" type="button" aria-label="Next track" disabled>⏭</button></div>
+  <div class="volume"><label for="volume">Volume</label><input type="range" min="0" max="1" step=".01" value=".65" id="volume"></div>
+  <p id="play-status" role="status">Ready when you are.</p>
+</section>
+<section class="library" aria-labelledby="library-heading"><div class="library-top"><div><p class="kicker">BROWSE</p><h2 id="library-heading">The library</h2></div><div class="tabs" role="group" aria-label="Library source"><button aria-pressed="true" data-mode="music" type="button">Music</button><button aria-pressed="false" data-mode="radio" type="button">Live radio</button></div></div>
+<form id="search-form" role="search"><label id="query-label" class="sr" for="query">Search music</label><input id="query" type="search" maxlength="80" placeholder="Search tracks or artists…" enterkeyhint="search"><button type="submit">Search</button></form>
+<div class="list-head"><span id="list-heading">TRENDING TRACKS</span><span id="result-count"></span></div>
+<p id="library-status" role="status"></p><ul id="results" aria-labelledby="list-heading"></ul>
+<button id="retry" hidden type="button">Try again</button>
+</section>
+</div></main>
+<footer><span>TUNING ROOM</span><span>Music from <a href="https://audius.co/" rel="noopener noreferrer">Audius</a> · Radio directory from <a href="https://www.radio-browser.info/" rel="noopener noreferrer">Radio Browser</a></span></footer>
+<noscript>This player needs JavaScript to load the music and radio directories.</noscript></body></html>
