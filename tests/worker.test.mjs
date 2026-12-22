@@ -65,3 +65,67 @@ test('upstream failures and rate limits are readable and redacted',async()=>{
  assert.equal(failed.status,502);assert.doesNotMatch(await failed.text(),/private-test-key/);
  assert.equal((await app.fetch(req('/api/catalog'),{...env,PLAYER_LIMITER:{limit:async()=>({success:false})}})).status,429);
 });
+
+test('temporary Audius transport failures retry once, reserve each try and trim the key',async()=>{
+ let calls=0,reservations=0;
+ const quota={idFromName:()=>1,get:()=>({fetch:async()=>{reservations++;return new Response(null,{status:204});}})};
+ const app=createApp(async(u,o)=>{
+  assert.equal(o.headers.get('x-api-key'),'private-test-key');
+  assert.equal(o.redirect,'manual');
+  if(++calls===1)throw Error('not-for-logs');
+  return Response.json({data:[song]});
+ });
+ const res=await app.fetch(req('/api/catalog'),{...env,AUDIUS_API_KEY:' private-test-key\n',AUDIUS_QUOTA:quota});
+ assert.equal(res.status,200);assert.equal((await res.json()).items[0].id,id);
+ assert.equal(calls,2);assert.equal(reservations,2);
+});
+
+test('catalog follows a canonical same-origin redirect but never sends the key to another origin',async()=>{
+ let calls=0;
+ const app=createApp(async(u,o)=>{
+  assert.equal(o.headers.get('x-api-key'),'private-test-key');
+  if(++calls===1)return new Response(null,{status:301,headers:{Location:u.pathname+'/'+u.search}});
+  return Response.json({data:[song]});
+ });
+ assert.equal((await app.fetch(req('/api/catalog'),env)).status,200);
+ assert.equal(calls,2);
+ calls=0;
+ const blocked=createApp(async()=>{calls++;return new Response(null,{status:302,headers:{Location:'https://example.net/v1/tracks/trending?limit=25'}});});
+ assert.equal((await blocked.fetch(req('/api/catalog'),env)).status,502);
+ assert.equal(calls,1);
+});
+
+test('invalid key format and upstream rejection do not cause unauthenticated fallbacks',async()=>{
+ let calls=0;
+ const app=createApp(async(u,o)=>{
+  calls++;assert.equal(o.headers.get('x-api-key'),'private-test-key');
+  return new Response(null,{status:401});
+ });
+ assert.equal((await app.fetch(req('/api/catalog'),{...env,AUDIUS_API_KEY:'key\nsecret'})).status,503);
+ assert.equal(calls,0);
+ const rejected=await app.fetch(req('/api/catalog'),env);
+ assert.equal(rejected.status,502);
+ assert.deepEqual(await rejected.json(),{error:'Audius rejected the music request.'});
+ assert.equal(calls,1);
+});
+
+test('Audius creator-node audio follows the exact R2 host without sending credentials',async()=>{
+ const hosts=[];
+ const r2='validator.eeba4a6ca56a0d87af802270217c2a51.r2.cloudflarestorage.com';
+ const app=createApp(async(u,o)=>{
+  hosts.push(u.hostname);
+  assert.equal(o.headers.get('range'),'bytes=0-3');
+  assert.equal(o.headers.get('x-api-key'),hosts.length===1?'private-test-key':null);
+  if(hosts.length===1)return new Response(null,{status:302,headers:{Location:'https://creatornode.audius.co/audio'}});
+  if(hosts.length===2)return new Response(null,{status:307,headers:{Location:'https://'+r2+'/audio?signature=private-url'}});
+  return new Response('abcd',{status:206,headers:{'content-type':'audio/mpeg','content-range':'bytes 0-3/8'}});
+ });
+ const res=await app.fetch(req('/api/audio/'+id,{headers:{Range:'bytes=0-3'}}),env);
+ assert.deepEqual(hosts,['api.audius.co','creatornode.audius.co',r2]);
+ assert.equal(res.status,206);assert.equal(res.headers.has('location'),false);
+ assert.equal(await res.text(),'abcd');
+ let calls=0;
+ const rejected=createApp(async()=>{calls++;return new Response(null,{status:307,headers:{Location:'https://other.'+r2.split('.').slice(1).join('.')+'/audio'}});});
+ assert.equal((await rejected.fetch(req('/api/audio/'+id),env)).status,502);
+ assert.equal(calls,1);
+});
